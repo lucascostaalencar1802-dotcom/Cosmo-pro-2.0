@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Baixar projeto
         uses: actions/checkout@v4
@@ -17,16 +18,17 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
           cache: maven
 
-      - - name: Compilar plugin
-  run: |
-    mvn clean package
-    echo "=== ARQUIVOS COMPILADOS ==="
-    find target/classes -type f
-    echo "=== CONTEUDO DO JAR ==="
-    jar tf target/COSMO-PRO-2.0.jar
+      - name: Compilar plugin
+        run: |
+          mvn clean package
+          echo "=== ARQUIVOS COMPILADOS ==="
+          find target/classes -type f
+          echo "=== CONTEUDO DO JAR ==="
+          jar tf target/COSMO-PRO-2.0.jar
+
       - name: Salvar JAR
         uses: actions/upload-artifact@v4
         with:
