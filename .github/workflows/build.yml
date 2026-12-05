@@ -23,11 +23,13 @@ jobs:
 
       - name: Compilar plugin
         run: |
+          echo "=== PROCURANDO ARQUIVOS JAVA ==="
+          find . -type f -name "*.java"
+          echo "=== ESTRUTURA SRC ==="
+          find src -type f
+          echo "=== COMPILANDO ==="
           mvn clean package
-          echo "=== ARQUIVOS COMPILADOS ==="
-          find target/classes -type f
-          echo "=== CONTEUDO DO JAR ==="
-          jar tf target/COSMO-PRO-2.0.jar
+          
 
       - name: Salvar JAR
         uses: actions/upload-artifact@v4
