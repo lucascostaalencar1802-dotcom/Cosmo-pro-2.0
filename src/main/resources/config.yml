@@ -1,9 +1,34 @@
-# Pontuação padrão do CosmoPro. Pode ser ajustada em /plugins/CosmoPro/config.yml.
-points:
-  kill: 10
-  juggernaut_win: 100
-  kill_juggernaut: 50
-  gem: 30
-  hunt_survival: 100
-  hunt_kill: 200
-  
+
+# COSMOPRO 2.0
+
+config-version: 2
+
+joias:
+  habilitadas: true
+  quantidade: 10
+  proteger-proprietario: true
+  impedir-duplicacao: true
+  permitir-transferencia: true
+
+juggernaut:
+  habilitado: true
+  duracao-minutos: 20
+  intervalo-minutos: 40
+  brilho-vermelho: true
+
+cacada:
+  habilitada: true
+  recompensa: 200
+  intervalo-minutos: 10
+
+ranking:
+  habilitado: true
+  mostrar-no-tab: true
+
+titulos:
+  habilitados: true
+  automaticos: true
+  manuais: true
+  mestre:
+    pontos: 100000
+    
