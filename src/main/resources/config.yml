@@ -1,0 +1,9 @@
+# Pontuação padrão do CosmoPro. Pode ser ajustada em /plugins/CosmoPro/config.yml.
+points:
+  kill: 10
+  juggernaut_win: 100
+  kill_juggernaut: 50
+  gem: 30
+  hunt_survival: 100
+  hunt_kill: 200
+  
