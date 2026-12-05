@@ -967,5 +967,5 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
         return null;
     }
-    }
+}
                 
