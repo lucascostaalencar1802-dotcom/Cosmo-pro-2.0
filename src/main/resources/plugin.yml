@@ -1,0 +1,15 @@
+name: CosmoPro
+version: 2.0.0
+main: br.cosmo.pro.CosmoPro
+api-version: '1.21'
+author: Lucas
+description: Seis Joias, Juggernaut, Caçada Cósmica, Ranking e Títulos Cósmicos
+commands:
+  cosmo:
+    description: Menu e comandos do CosmoPro
+    usage: /cosmo
+permissions:
+  cosmopro.admin:
+    description: Permite administrar o CosmoPro
+    default: op
+    
