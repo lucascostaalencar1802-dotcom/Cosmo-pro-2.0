@@ -2,7 +2,6 @@
 package br.cosmo.pro;
 
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.attribute.Attribute;
@@ -14,14 +13,15 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
-import org.bukkit.event.player.PlayerPickupItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -31,6 +31,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.text.Normalizer;
 import java.util.*;
 
 public class CosmoPro extends JavaPlugin implements Listener {
@@ -42,7 +43,6 @@ public class CosmoPro extends JavaPlugin implements Listener {
     private final Map<String, UUID> gemOwners = new HashMap<>();
 
     private final Set<UUID> bigPlayers = new HashSet<>();
-
     private final Random random = new Random();
 
     private UUID juggernaut;
@@ -54,11 +54,11 @@ public class CosmoPro extends JavaPlugin implements Listener {
     private BukkitTask juggerTask;
     private BukkitTask huntTask;
 
+    private boolean juggerActive;
+    private boolean huntActive;
+
     private int juggerSeconds;
     private int huntSeconds;
-
-    private boolean juggerActive = false;
-    private boolean huntActive = false;
 
     private enum Gem {
         FORCA("Força", Material.REDSTONE_BLOCK),
@@ -91,53 +91,58 @@ public class CosmoPro extends JavaPlugin implements Listener {
         Bukkit.getPluginManager().registerEvents(this, this);
 
         startPointReward();
+        startTabUpdate();
 
         getLogger().info("CosmoPro 2.0 ativado!");
-        getLogger().info("As 10 Joias do Cosmo foram carregadas.");
+
+        Bukkit.getScheduler().runTaskLater(this, this::startJugger, 40L * 60L * 20L);
+        Bukkit.getScheduler().runTaskLater(this, this::startHunt, 60L * 20L);
     }
 
     @Override
     public void onDisable() {
         stopJugger();
         stopHunt();
+        resetAllSizes();
         saveData();
 
         getLogger().info("CosmoPro 2.0 desativado.");
     }
 
+    // ==========================================
+    // DADOS
+    // ==========================================
+
     private void loadData() {
-        if (getConfig().getConfigurationSection("players") == null) {
-            return;
-        }
+        if (getConfig().getConfigurationSection("players") != null) {
+            for (String id : getConfig().getConfigurationSection("players").getKeys(false)) {
+                try {
+                    UUID uuid = UUID.fromString(id);
 
-        for (String id : getConfig().getConfigurationSection("players").getKeys(false)) {
-            try {
-                UUID uuid = UUID.fromString(id);
+                    points.put(uuid,
+                            getConfig().getInt("players." + id + ".points", 0));
 
-                points.put(uuid,
-                        getConfig().getInt("players." + id + ".points", 0));
+                    String title = getConfig().getString(
+                            "players." + id + ".manualTitle");
 
-                String title = getConfig().getString(
-                        "players." + id + ".manualTitle");
-
-                if (title != null) {
-                    manualTitles.put(uuid, title);
+                    if (title != null) {
+                        manualTitles.put(uuid, title);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    getLogger().warning("UUID inválido: " + id);
                 }
-
-            } catch (IllegalArgumentException ignored) {
-                getLogger().warning("UUID inválido: " + id);
             }
         }
 
         if (getConfig().getConfigurationSection("gemOwners") != null) {
-            for (String gem : getConfig()
-                    .getConfigurationSection("gemOwners").getKeys(false)) {
-                String owner = getConfig().getString("gemOwners." + gem);
+            for (String name : getConfig().getConfigurationSection("gemOwners").getKeys(false)) {
+                String value = getConfig().getString("gemOwners." + name);
 
-                if (owner != null) {
+                if (value != null) {
                     try {
-                        gemOwners.put(gem, UUID.fromString(owner));
+                        gemOwners.put(name, UUID.fromString(value));
                     } catch (IllegalArgumentException ignored) {
+                        getLogger().warning("Proprietário inválido da joia: " + name);
                     }
                 }
             }
@@ -149,30 +154,37 @@ public class CosmoPro extends JavaPlugin implements Listener {
             String path = "players." + uuid;
 
             getConfig().set(path + ".points", points.get(uuid));
-            getConfig().set(path + ".manualTitle",
-                    manualTitles.get(uuid));
+            getConfig().set(path + ".manualTitle", manualTitles.get(uuid));
         }
 
         for (Map.Entry<String, UUID> entry : gemOwners.entrySet()) {
-            getConfig().set("gemOwners." + entry.getKey(),
-                    entry.getValue().toString());
+            getConfig().set(
+                    "gemOwners." + entry.getKey(),
+                    entry.getValue().toString()
+            );
         }
 
         saveConfig();
     }
+
+    // ==========================================
+    // PONTOS E TITULOS
+    // ==========================================
 
     private int getPoints(Player player) {
         return points.getOrDefault(player.getUniqueId(), 0);
     }
 
     private void addPoints(Player player, int amount) {
-        UUID uuid = player.getUniqueId();
+        if (amount <= 0) return;
 
-        int total = Math.max(0, getPoints(player) + amount);
+        UUID uuid = player.getUniqueId();
+        int total = getPoints(player) + amount;
+
         points.put(uuid, total);
 
-        player.sendMessage(ChatColor.LIGHT_PURPLE +
-                "[CosmoPro] +" + amount + " pontos! Total: " + total);
+        player.sendMessage("§d[CosmoPro] §a+" + amount +
+                " pontos! Total: §e" + total);
 
         checkTitle(player);
         saveData();
@@ -208,9 +220,24 @@ public class CosmoPro extends JavaPlugin implements Listener {
     private void checkTitle(Player player) {
         if (getPoints(player) >= 100000 &&
                 !manualTitles.containsKey(player.getUniqueId())) {
-            player.sendMessage("§6§lPARABÉNS! Você desbloqueou o título O MESTRE!");
+            player.sendMessage("§6§lPARABÉNS! Você desbloqueou O MESTRE!");
         }
     }
+
+    private void startTabUpdate() {
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                player.setPlayerListName(
+                        getTitle(player) + " §f" + player.getName() +
+                                " §7| §e" + getPoints(player) + " pts"
+                );
+            }
+        }, 20L, 20L);
+    }
+
+    // ==========================================
+    // JOIAS
+    // ==========================================
 
     private ItemStack createGem(Gem gem) {
         ItemStack item = new ItemStack(gem.material);
@@ -218,9 +245,10 @@ public class CosmoPro extends JavaPlugin implements Listener {
 
         if (meta != null) {
             meta.setDisplayName("§d§lJoia do " + gem.display);
+
             meta.setLore(Arrays.asList(
                     "§7Uma das 10 Joias do Cosmo.",
-                    "§ePoder especial: " + gem.display,
+                    "§ePoder: " + gem.display,
                     "§8CosmoPro 2.0"
             ));
 
@@ -237,17 +265,13 @@ public class CosmoPro extends JavaPlugin implements Listener {
     }
 
     private Gem getGem(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) {
-            return null;
-        }
+        if (item == null || !item.hasItemMeta()) return null;
 
         String value = item.getItemMeta()
                 .getPersistentDataContainer()
                 .get(gemKey, PersistentDataType.STRING);
 
-        if (value == null) {
-            return null;
-        }
+        if (value == null) return null;
 
         try {
             return Gem.valueOf(value);
@@ -259,76 +283,13 @@ public class CosmoPro extends JavaPlugin implements Listener {
     private boolean isGem(ItemStack item) {
         return getGem(item) != null;
     }
-    
-    @EventHandler
-    public void onJoin(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
 
-        player.sendMessage("§d§lCOSMOPRO 2.0");
-        player.sendMessage("§7Seu título: " + getTitle(player));
-        player.sendMessage("§7Seus pontos: §e" + getPoints(player));
-    }
-
-    @EventHandler
-    public void onQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
-
-        if (juggerActive && player.getUniqueId().equals(juggernaut)) {
-            stopJugger();
-            scheduleJugger();
+    private boolean hasGem(Player player, Gem gem) {
+        for (ItemStack item : player.getInventory().getContents()) {
+            if (getGem(item) == gem) return true;
         }
 
-        if (huntActive && player.getUniqueId().equals(huntedPlayer)) {
-            stopHunt();
-            scheduleHunt();
-        }
-
-        saveData();
-    }
-@EventHandler
-public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
-    if (!(event.getEntity() instanceof Player player)) return;
-
-    ItemStack item = event.getItem().getItemStack();
-    Gem gem = getGem(item);
-
-    if (gem == null) return;
-
-    UUID owner = gemOwners.get(gem.name());
-
-    if (owner != null && !owner.equals(player.getUniqueId())) {
-        event.setCancelled(true);
-        return;
-    }
-
-    gemOwners.putIfAbsent(gem.name(), player.getUniqueId());
-}
-    }
-
-    @EventHandler
-    public void onGemInventoryClick(InventoryClickEvent event) {
-        ItemStack current = event.getCurrentItem();
-        ItemStack cursor = event.getCursor();
-
-        Player player = (Player) event.getWhoClicked();
-
-        if (isGem(current) && !canUseGem(player, current)) {
-            event.setCancelled(true);
-        }
-
-        if (isGem(cursor) && !canUseGem(player, cursor)) {
-            event.setCancelled(true);
-        }
-    }
-
-    @EventHandler
-    public void onGemDrag(InventoryDragEvent event) {
-        Player player = (Player) event.getWhoClicked();
-
-        if (isGem(event.getOldCursor()) &&
-                !canUseGem(player, event.getOldCursor())) {
-            event.setCancelled(true);
-        }
+        return false;
     }
 
     private boolean canUseGem(Player player, ItemStack item) {
@@ -338,25 +299,67 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
         UUID owner = gemOwners.get(gem.name());
 
-        return owner == null ||
-                owner.equals(player.getUniqueId());
+        return owner == null || owner.equals(player.getUniqueId());
     }
 
-    private boolean hasGem(Player player, Gem gem) {
-        for (ItemStack item : player.getInventory().getContents()) {
-            if (getGem(item) == gem) {
-                return true;
-            }
+    // ==========================================
+    // PROTECAO DAS JOIAS
+    // ==========================================
+
+    @EventHandler
+    public void onGemPickup(EntityPickupItemEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+
+        Gem gem = getGem(event.getItem().getItemStack());
+
+        if (gem == null) return;
+
+        UUID owner = gemOwners.get(gem.name());
+
+        if (owner != null && !owner.equals(player.getUniqueId())) {
+            event.setCancelled(true);
+            return;
         }
 
-        return false;
+        gemOwners.putIfAbsent(gem.name(), player.getUniqueId());
     }
 
     @EventHandler
-    public void onGemUse(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
+    public void onGemInventoryClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
 
+        if (isGem(event.getCurrentItem()) &&
+                !canUseGem(player, event.getCurrentItem())) {
+            event.setCancelled(true);
+        }
+
+        if (isGem(event.getCursor()) &&
+                !canUseGem(player, event.getCursor())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onGemInventoryDrag(InventoryDragEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+
+        if (isGem(event.getOldCursor()) &&
+                !canUseGem(player, event.getOldCursor())) {
+            event.setCancelled(true);
+        }
+    }
+
+    // ==========================================
+    // PODERES DAS JOIAS
+    // ==========================================
+
+    @EventHandler
+    public void onGemUse(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND) return;
+
+        Player player = event.getPlayer();
         ItemStack item = event.getItem();
+
         Gem gem = getGem(item);
 
         if (gem == null) return;
@@ -369,82 +372,109 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
         switch (gem) {
             case FORCA -> {
-                player.sendMessage("§c§lJoia da Força ativada!");
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.STRENGTH, 20 * 20, 1));
+                player.sendMessage("§c§lJoia da Força ativada!");
             }
 
             case RESISTENCIA -> {
-                player.sendMessage("§7§lJoia da Resistência ativada!");
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.RESISTANCE, 20 * 30, 1));
+                player.sendMessage("§7§lJoia da Resistência ativada!");
             }
 
             case VIDA -> {
-                player.sendMessage("§c§lJoia da Vida ativada!");
-                player.setHealth(Math.min(
-                        player.getAttribute(Attribute.MAX_HEALTH).getValue(),
-                        player.getHealth() + 8));
+                double max = player.getAttribute(Attribute.MAX_HEALTH).getValue();
+
+                player.setHealth(Math.min(max, player.getHealth() + 8));
+
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.REGENERATION, 20 * 10, 1));
+
+                player.sendMessage("§c§lJoia da Vida ativada!");
             }
 
             case FOGO -> {
-                player.sendMessage("§6§lJoia do Fogo ativada!");
                 player.setFireTicks(0);
+
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.FIRE_RESISTANCE, 20 * 60, 0));
+
+                player.sendMessage("§6§lJoia do Fogo ativada!");
             }
 
             case VELOCIDADE -> {
-                player.sendMessage("§b§lJoia da Velocidade ativada!");
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.SPEED, 20 * 30, 2));
+
+                player.sendMessage("§b§lJoia da Velocidade ativada!");
             }
 
             case PULO -> {
-                player.sendMessage("§a§lJoia do Pulo ativada!");
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.JUMP_BOOST, 20 * 30, 3));
+
+                player.sendMessage("§a§lJoia do Pulo ativada!");
             }
 
             case GELO -> {
-                player.sendMessage("§b§lJoia do Gelo ativada!");
                 player.addPotionEffect(new PotionEffect(
                         PotionEffectType.SLOW_FALLING, 20 * 15, 0));
+
+                player.sendMessage("§b§lJoia do Gelo ativada!");
             }
 
             case TELEPORTE -> {
-                player.sendMessage("§5§lJoia do Teleporte ativada!");
+                Vector direction = player.getLocation().getDirection();
+
                 player.teleport(player.getLocation().add(
-                        player.getLocation().getDirection().multiply(8)));
+                        direction.multiply(8)));
+
+                player.sendMessage("§5§lJoia do Teleporte ativada!");
             }
 
             case TAMANHO -> toggleSize(player);
 
             case VENTO -> {
-                player.sendMessage("§f§lJoia do Vento ativada!");
                 Vector direction = player.getLocation().getDirection();
+
                 player.setVelocity(direction.multiply(2).setY(0.8));
+
+                player.sendMessage("§f§lJoia do Vento ativada!");
             }
         }
     }
 
     private void toggleSize(Player player) {
         if (player.getAttribute(Attribute.SCALE) == null) {
-            player.sendMessage("§cEscala não disponível nesta versão.");
+            player.sendMessage("§cAtributo de tamanho indisponível.");
             return;
         }
 
         if (bigPlayers.contains(player.getUniqueId())) {
             player.getAttribute(Attribute.SCALE).setBaseValue(1.0);
             bigPlayers.remove(player.getUniqueId());
+
             player.sendMessage("§aVocê voltou ao tamanho normal!");
         } else {
             player.getAttribute(Attribute.SCALE).setBaseValue(2.0);
             bigPlayers.add(player.getUniqueId());
+
             player.sendMessage("§dVocê ficou gigante!");
         }
+    }
+
+    private void resetAllSizes() {
+        for (UUID uuid : new HashSet<>(bigPlayers)) {
+            Player player = Bukkit.getPlayer(uuid);
+
+            if (player != null &&
+                    player.getAttribute(Attribute.SCALE) != null) {
+                player.getAttribute(Attribute.SCALE).setBaseValue(1.0);
+            }
+        }
+
+        bigPlayers.clear();
     }
 
     @EventHandler
@@ -456,38 +486,17 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                         == Material.MACE) {
             event.setDamage(event.getDamage() * 2.0);
         }
-    }
 
-    @EventHandler
-    public void onIceHit(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player player)) return;
-
-        if (!hasGem(player, Gem.GELO)) return;
-
-        if (event.getEntity() instanceof Player target) {
+        if (hasGem(player, Gem.GELO) &&
+                event.getEntity() instanceof Player target) {
             target.addPotionEffect(new PotionEffect(
                     PotionEffectType.SLOWNESS, 20 * 4, 2));
         }
     }
 
-    @EventHandler
-    public void onHuntKill(PlayerDeathEvent event) {
-        if (!huntActive) return;
-
-        Player victim = event.getEntity();
-
-        if (!victim.getUniqueId().equals(huntedPlayer)) return;
-
-        Player killer = victim.getKiller();
-
-        if (killer != null) {
-            addPoints(killer, 200);
-            killer.sendMessage("§dVocê venceu a Caçada Cósmica!");
-        }
-
-        stopHunt();
-        scheduleHunt();
-    }
+    // ==========================================
+    // TRANSFERENCIA DE JOIAS
+    // ==========================================
 
     private void transferGem(Player from, Player to, Gem gem) {
         if (!hasGem(from, gem)) {
@@ -497,6 +506,11 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
         if (hasGem(to, gem)) {
             from.sendMessage("§cO jogador já possui essa Joia!");
+            return;
+        }
+
+        if (to.getInventory().firstEmpty() == -1) {
+            from.sendMessage("§cO inventário do jogador está cheio!");
             return;
         }
 
@@ -512,22 +526,21 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
         if (found == null) return;
 
         ItemStack clone = found.clone();
+
         from.getInventory().removeItem(found);
         to.getInventory().addItem(clone);
 
         gemOwners.put(gem.name(), to.getUniqueId());
 
-        from.sendMessage("§aVocê transferiu a Joia do " +
-                gem.display + ".");
-        to.sendMessage("§dVocê recebeu a Joia do " +
-                gem.display + "!");
+        from.sendMessage("§aVocê transferiu a Joia do " + gem.display + ".");
+        to.sendMessage("§dVocê recebeu a Joia do " + gem.display + "!");
 
         saveData();
-            }
-                
-    // ==============================
+    }
+
+    // ==========================================
     // JUGGERNAUT
-    // ==============================
+    // ==========================================
 
     private void startJugger() {
         if (juggerActive) return;
@@ -535,7 +548,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
         List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
 
         if (players.isEmpty()) {
-            getLogger().info("Juggernaut aguardando jogadores.");
+            Bukkit.broadcastMessage("§cJuggernaut aguardando jogadores.");
             return;
         }
 
@@ -558,7 +571,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
         }
 
         Bukkit.broadcastMessage("§c§lJUGGERNAUT INICIADO!");
-        Bukkit.broadcastMessage("§7O escolhido é: §c" + selected.getName());
+        Bukkit.broadcastMessage("§7Escolhido: §c" + selected.getName());
         Bukkit.broadcastMessage("§7Duração: §e20 minutos.");
 
         juggerTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
@@ -567,12 +580,11 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
             juggerSeconds--;
 
             if (juggerBar != null) {
-                juggerBar.setProgress(Math.max(0,
-                        juggerSeconds / 1200.0));
+                juggerBar.setProgress(Math.max(0, juggerSeconds / 1200.0));
             }
 
             if (juggerSeconds <= 0) {
-                Bukkit.broadcastMessage("§aO evento Juggernaut terminou!");
+                Bukkit.broadcastMessage("§aJuggernaut terminou!");
                 stopJugger();
                 scheduleJugger();
             }
@@ -607,9 +619,9 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 40L * 60L * 20L);
     }
 
-    // ==============================
-    // CAÇADA CÓSMICA
-    // ==============================
+    // ==========================================
+    // CACADA COSMICA
+    // ==========================================
 
     private void startHunt() {
         if (huntActive) return;
@@ -620,6 +632,9 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
             Bukkit.broadcastMessage(
                     "§cCaçada Cósmica precisa de pelo menos 2 jogadores."
             );
+
+            Bukkit.getScheduler().runTaskLater(this, this::startHunt,
+                    60L * 20L);
             return;
         }
 
@@ -641,7 +656,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
         Bukkit.broadcastMessage("§d§lCAÇADA CÓSMICA INICIADA!");
         Bukkit.broadcastMessage("§7Jogador caçado: §d" + selected.getName());
-        Bukkit.broadcastMessage("§7Sobreviva por 10 minutos para ganhar §e200 pontos!");
+        Bukkit.broadcastMessage("§7Sobreviva 10 minutos para ganhar §e200 pontos!");
 
         huntTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (!huntActive) return;
@@ -649,8 +664,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
             huntSeconds--;
 
             if (huntBar != null) {
-                huntBar.setProgress(Math.max(0,
-                        huntSeconds / 600.0));
+                huntBar.setProgress(Math.max(0, huntSeconds / 600.0));
             }
 
             if (huntSeconds <= 0) {
@@ -658,14 +672,10 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
                 if (hunted != null) {
                     addPoints(hunted, 200);
-                    hunted.sendMessage(
-                            "§aVocê sobreviveu à Caçada Cósmica!"
-                    );
+                    hunted.sendMessage("§aVocê sobreviveu à Caçada Cósmica!");
                 }
 
-                Bukkit.broadcastMessage(
-                        "§aA Caçada Cósmica terminou!"
-                );
+                Bukkit.broadcastMessage("§aCaçada Cósmica terminou!");
 
                 stopHunt();
                 scheduleHunt();
@@ -693,9 +703,74 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 60L * 20L);
     }
 
-    // ==============================
-    // COMANDOS COSMOPRO
-    // ==============================
+    @EventHandler
+    public void onHuntKill(PlayerDeathEvent event) {
+        if (!huntActive) return;
+
+        Player victim = event.getEntity();
+
+        if (!victim.getUniqueId().equals(huntedPlayer)) return;
+
+        Player killer = victim.getKiller();
+
+        if (killer != null) {
+            addPoints(killer, 200);
+            killer.sendMessage("§dVocê venceu a Caçada Cósmica!");
+        }
+
+        Bukkit.broadcastMessage("§cO jogador caçado foi derrotado!");
+
+        stopHunt();
+        scheduleHunt();
+    }
+
+    // ==========================================
+    // ENTRADA E SAIDA
+    // ==========================================
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+
+        player.sendMessage("§d§lCOSMOPRO 2.0");
+        player.sendMessage("§7Título: " + getTitle(player));
+        player.sendMessage("§7Pontos: §e" + getPoints(player));
+
+        if (juggerBar != null) {
+            juggerBar.addPlayer(player);
+        }
+
+        if (huntBar != null) {
+            huntBar.addPlayer(player);
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+
+        if (juggerActive && uuid.equals(juggernaut)) {
+            stopJugger();
+            scheduleJugger();
+        }
+
+        if (huntActive && uuid.equals(huntedPlayer)) {
+            stopHunt();
+            scheduleHunt();
+        }
+
+        if (bigPlayers.remove(uuid) &&
+                player.getAttribute(Attribute.SCALE) != null) {
+            player.getAttribute(Attribute.SCALE).setBaseValue(1.0);
+        }
+
+        saveData();
+    }
+
+    // ==========================================
+    // COMANDOS
+    // ==========================================
 
     @Override
     public boolean onCommand(
@@ -721,11 +796,11 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
             return true;
         }
 
-        switch (args[0].toLowerCase()) {
+        switch (args[0].toLowerCase(Locale.ROOT)) {
+
             case "pontos" -> {
                 if (args.length == 1 && sender instanceof Player player) {
-                    sender.sendMessage("§dSeus pontos: §e" +
-                            getPoints(player));
+                    sender.sendMessage("§dSeus pontos: §e" + getPoints(player));
                     return true;
                 }
 
@@ -748,7 +823,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                         int amount = Integer.parseInt(args[3]);
 
                         if (amount <= 0) {
-                            sender.sendMessage("§cInforme um valor positivo.");
+                            sender.sendMessage("§cUse um valor positivo.");
                             return true;
                         }
 
@@ -779,6 +854,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                             player.getName() + " §7- §b" +
                             getPoints(player) + " pontos §8| " +
                             getTitle(player));
+
                     position++;
                 }
 
@@ -789,8 +865,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 sender.sendMessage("§d§lAS 10 JOIAS DO COSMO");
 
                 for (Gem gem : Gem.values()) {
-                    sender.sendMessage("§e- §fJoia do " +
-                            gem.display);
+                    sender.sendMessage("§e- §fJoia do " + gem.display);
                 }
 
                 return true;
@@ -803,23 +878,15 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 }
 
                 if (args.length < 3) {
-                    sender.sendMessage(
-                            "§cUso: /cosmo dar <jogador> <joia>"
-                    );
+                    sender.sendMessage("§c/cosmo dar <jogador> <joia>");
                     return true;
                 }
 
                 Player target = Bukkit.getPlayerExact(args[1]);
-
-                if (target == null) {
-                    sender.sendMessage("§cJogador não encontrado.");
-                    return true;
-                }
-
                 Gem gem = findGem(args[2]);
 
-                if (gem == null) {
-                    sender.sendMessage("§cJoia inválida.");
+                if (target == null || gem == null) {
+                    sender.sendMessage("§cJogador ou joia inválida.");
                     return true;
                 }
 
@@ -827,9 +894,12 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
                 if (owner != null &&
                         !owner.equals(target.getUniqueId())) {
-                    sender.sendMessage(
-                            "§cEssa Joia já pertence a outro jogador."
-                    );
+                    sender.sendMessage("§cEssa Joia já tem proprietário.");
+                    return true;
+                }
+
+                if (target.getInventory().firstEmpty() == -1) {
+                    sender.sendMessage("§cInventário do jogador cheio.");
                     return true;
                 }
 
@@ -837,8 +907,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 gemOwners.put(gem.name(), target.getUniqueId());
 
                 sender.sendMessage("§aJoia entregue!");
-                target.sendMessage("§dVocê recebeu a Joia do " +
-                        gem.display + "!");
+                target.sendMessage("§dVocê recebeu a Joia do " + gem.display + "!");
 
                 saveData();
                 return true;
@@ -846,16 +915,12 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
 
             case "transferir" -> {
                 if (!(sender instanceof Player player)) {
-                    sender.sendMessage(
-                            "§cSomente jogadores podem usar esse comando."
-                    );
+                    sender.sendMessage("§cSomente jogadores podem usar.");
                     return true;
                 }
 
                 if (args.length < 3) {
-                    player.sendMessage(
-                            "§cUso: /cosmo transferir <joia> <jogador>"
-                    );
+                    player.sendMessage("§c/cosmo transferir <joia> <jogador>");
                     return true;
                 }
 
@@ -863,9 +928,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 Player target = Bukkit.getPlayerExact(args[2]);
 
                 if (gem == null || target == null) {
-                    player.sendMessage(
-                            "§cJoia ou jogador inválido."
-                    );
+                    player.sendMessage("§cJoia ou jogador inválido.");
                     return true;
                 }
 
@@ -880,9 +943,7 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 }
 
                 if (args.length < 3) {
-                    sender.sendMessage(
-                            "§cUso: /cosmo titulo <jogador> <titulo>"
-                    );
+                    sender.sendMessage("§c/cosmo titulo <jogador> <titulo>");
                     return true;
                 }
 
@@ -899,10 +960,9 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
                 manualTitles.put(target.getUniqueId(), title);
                 saveData();
 
-                target.sendMessage("§dSeu título foi alterado para: " +
-                        title);
-
+                target.sendMessage("§dSeu título foi alterado para: " + title);
                 sender.sendMessage("§aTítulo atualizado!");
+
                 return true;
             }
 
@@ -949,23 +1009,30 @@ public void onGemPickup(org.bukkit.event.entity.EntityPickupItemEvent event) {
         return true;
     }
 
+    // ==========================================
+    // LOCALIZAR JOIA PELO NOME
+    // ==========================================
+
     private Gem findGem(String name) {
-        String normalized = name.replace("_", "")
-                .replace("-", "")
-                .toLowerCase(Locale.ROOT);
+        String normalized = normalize(name);
 
         for (Gem gem : Gem.values()) {
-            if (gem.name().replace("_", "")
-                    .equalsIgnoreCase(normalized) ||
-                    gem.display.replace(" ", "")
-                            .replace("ç", "c")
-                            .replace("ã", "a")
-                            .equalsIgnoreCase(normalized)) {
+            if (normalize(gem.name()).equals(normalized) ||
+                    normalize(gem.display).equals(normalized)) {
                 return gem;
             }
         }
 
         return null;
     }
-}
-                
+
+    private String normalize(String value) {
+        return Normalizer.normalize(value, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .replace("_", "")
+                .replace("-", "")
+                .replace(" ", "")
+                .toLowerCase(Locale.ROOT);
+    }
+                                        }
+                    
