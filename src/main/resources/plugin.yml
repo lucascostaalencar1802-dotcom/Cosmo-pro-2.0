@@ -2,17 +2,17 @@
 name: CosmoPro
 version: 2.0.0
 main: br.cosmo.pro.CosmoPro
-api-version: '1.21'
+api-version: '26.3'
 author: Lucas
-description: CosmoPro - Seis Joias, Juggernaut, Caçada Cósmica, Ranking e Títulos Cósmicos
+description: Joias do Cosmo, Juggernaut, Cacada Cosmica, Ranking e Titulos
 
 commands:
   cosmo:
-    description: Menu e comandos do CosmoPro
+    description: Comandos principais do CosmoPro
     usage: /cosmo
 
 permissions:
   cosmopro.admin:
-    description: Permite administrar o CosmoPro
+    description: Administrar o CosmoPro
     default: op
     
